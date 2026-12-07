@@ -118,6 +118,15 @@ class Mosaic(object):
 
         self._request_history = []
 
+        # One session for every request, so connections to the host are kept alive and reused
+        # rather than opening a new TCP / TLS connection per call. The pool is sized for scripts
+        # that make requests from several threads. Headers are passed per request, so copies made
+        # by with_token() can share the session safely
+        self._session = requests.Session()
+        adapter = requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=32)
+        self._session.mount('https://', adapter)
+        self._session.mount('http://', adapter)
+
 #        if not show_traceback:
 #            sys.tracebacklimit = 0
 
@@ -173,7 +182,7 @@ class Mosaic(object):
     """
     Mosaic HTTP request methods.
     """
-    def _http_request(self, method, resource, *, params=None, data=None, file_upload=None, sample_map=None, api_host=None):
+    def _http_request(self, method, resource, *, params=None, data=None, file_upload=None, sample_map=None, api_host=None, raw=False):
 
         formatted_params = {}
         """
@@ -246,6 +255,10 @@ class Mosaic(object):
         if err_msg:
             raise HTTPError(err_msg)
 
+        # Non-JSON responses (e.g. file downloads) are returned as bytes
+        if raw:
+            return res.content
+
         try:
             return res.json()
         except json.JSONDecodeError:
@@ -253,8 +266,8 @@ class Mosaic(object):
             return None
 
 
-    def get(self, resource, *, params=None):
-        return self._http_request(requests.get, resource, params=params)
+    def get(self, resource, *, params=None, raw=False):
+        return self._http_request(self._session.get, resource, params=params, raw=raw)
 
 
     def post_legacy(self, resource, *, data=None):
@@ -267,15 +280,15 @@ class Mosaic(object):
         if legacy_host == self._api_host:
             raise Exception(f'Cannot derive the /apiv1 host from {self._api_host}')
 
-        return self._http_request(requests.post, resource, data=data, api_host=legacy_host)
+        return self._http_request(self._session.post, resource, data=data, api_host=legacy_host)
 
 
     def post(self, resource, *, params=None, data=None, file_path=None, sample_map=None):
-        return self._http_request(requests.post, resource, params=params, data=data, file_upload=file_path, sample_map=sample_map)
+        return self._http_request(self._session.post, resource, params=params, data=data, file_upload=file_path, sample_map=sample_map)
 
 
     def patch(self, resource, *, params=None, data=None):
-        return self._http_request(requests.patch, resource, params=params, data=data)
+        return self._http_request(self._session.patch, resource, params=params, data=data)
 
 
     def put(self, resource, *, params=None, data=None):
@@ -293,11 +306,11 @@ class Mosaic(object):
         /samples/35 -- the resource identifier. Thus,
         for us, PUT oftens performs updates.
         """
-        return self._http_request(requests.put, resource, params=params, data=data)
+        return self._http_request(self._session.put, resource, params=params, data=data)
 
 
     def delete(self, resource, *, params=None, data=None, file_path=None):
-        return self._http_request(requests.delete, resource, params=params, data=data, file_upload=file_path)
+        return self._http_request(self._session.delete, resource, params=params, data=data, file_upload=file_path)
 
 
     def get_paged_route_iter(self, resource, *, params=None):
@@ -2100,8 +2113,16 @@ class Project(object):
         return self._mosaic.get(f'{self._path}/is-trio')
 
 
-    def get_samples(self):
-        return self._mosaic.get(f'{self._path}/samples')
+    def get_samples(self, *, include_restricted=None):
+        """
+        Samples a sample policy hides from the user are left out unless include_restricted is set.
+        """
+        params = { }
+
+        if include_restricted:
+            params['include_restricted'] = 'true'
+
+        return self._mosaic.get(f'{self._path}/samples', params=params)
 
 
     def get_sample(self, sample_id, only_keys=None):
@@ -2504,7 +2525,7 @@ class Project(object):
 
 
     def get_download_variants_tsv(self):
-        return self._mosaic.get(f'{self._path}/variants/tsv')
+        return self._mosaic.get(f'{self._path}/variants/tsv', raw=True)
 
 
     def get_project_variants_list(self):
