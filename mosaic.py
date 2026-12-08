@@ -2612,7 +2612,11 @@ class Project(object):
         """
         genotype_mode is 'merge' (Mosaic's default) or 'replace', which makes the file authoritative for the genotypes of
         the samples it maps, on the variants it holds (Mosaic #7620). preview, delete_uncarried and remove_contradicted
-        only apply to 'replace'. The completed job's status (get_job_status) carries genotype_report.
+        only apply to 'replace'. The completed job's status (get_job_status) carries genotype_report: exact counts, and
+        lists that stop at 100 entries each (`truncated` says when). remove_contradicted deletes only the records whose
+        own sample's call changed (`sample_changed`) and no diagnosis uses; a record listed because another sample's call
+        on the variant changed is reported, and kept. A kept variant's reasons name only what you may see: one kept only
+        by records a policy hides from you has the reason hidden_data.
         """
         data = { }
 

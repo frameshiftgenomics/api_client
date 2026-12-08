@@ -93,7 +93,7 @@ def parse_command_line():
   optional_arguments.add_argument('--genotype_mode', '-g', required = False, metavar = 'string', help = 'How the genotypes meet those already in the project: "merge" (the default) or "replace". With "replace" the script waits for the job and prints its genotype report as JSON')
   optional_arguments.add_argument('--preview', '-pv', required = False, action = 'store_true', help = 'With --genotype_mode replace: change nothing, and report what the upload would do')
   optional_arguments.add_argument('--delete_uncarried', '-du', required = False, action = 'store_true', help = 'With --genotype_mode replace: remove variants left with no carrier and nothing attached from the project')
-  optional_arguments.add_argument('--remove_contradicted', '-rc', required = False, action = 'store_true', help = 'With --genotype_mode replace: delete contradicted inheritance and compound het records no diagnosis uses')
+  optional_arguments.add_argument('--remove_contradicted', '-rc', required = False, action = 'store_true', help = 'With --genotype_mode replace: delete the contradicted inheritance and compound het records whose own sample\'s call changed and no diagnosis uses. Records contradicted only by another sample\'s change are reported, and kept')
   optional_arguments.add_argument('--poll_interval', '-pi', required = False, type = int, default = 10, metavar = 'integer', help = 'Seconds between checks on a replace upload\'s job (default 10)')
 
   return parser.parse_args()
