@@ -2528,6 +2528,33 @@ class Project(object):
         return self._mosaic.get(f'{self._path}/variants/tsv', raw=True)
 
 
+    def get_genotype_conflict_counts(self, *, ignore_haploid=None):
+        """
+        The counts of the project's genotype conflicts (variants with a sample recorded as more than one
+        of hom, het and missing): conflicting_variants, conflicting_samples, haploid_only_variants and
+        variants_with_attached_data. ignore_haploid leaves out haploid conflicts (a Male's chrX/chrY
+        hom and het outside the PARs, which Mosaic reads as hom).
+        """
+        params = { 'count_only': 'true' }
+        if ignore_haploid:
+            params['ignore_haploid'] = 'true'
+
+        return self._mosaic.get(f'{self._path}/variants/genotype-conflicts', params=params)
+
+
+    def get_genotype_conflicts(self, *, ignore_haploid=None):
+        """
+        Every variant in the project with a genotype conflict, across all pages, each with its
+        conflicting samples, haploid markers and has_attached_data. ignore_haploid leaves out haploid
+        conflicts. For the counts alone, use get_genotype_conflict_counts.
+        """
+        params = { }
+        if ignore_haploid:
+            params['ignore_haploid'] = 'true'
+
+        yield from self._mosaic.get_paged_route_iter(f'{self._path}/variants/genotype-conflicts', params=params)
+
+
     def get_project_variants_list(self):
         yield from self._mosaic.get_paged_route_iter(f'{self._path}/variants/list')
 
