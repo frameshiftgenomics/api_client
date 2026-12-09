@@ -2607,7 +2607,17 @@ class Project(object):
         return self._mosaic.get(f'{self._path}/variants/{variant_id}', params=params)
 
 
-    def post_variant_file(self, file_path, *, sample_map=None, upload_type=None, disable_successful_notification=None):
+    def post_variant_file(self, file_path, *, sample_map=None, upload_type=None, disable_successful_notification=None,
+                          genotype_mode=None, preview=None, delete_uncarried=None, remove_contradicted=None):
+        """
+        genotype_mode is 'merge' (Mosaic's default) or 'replace', which makes the file authoritative for the genotypes of
+        the samples it maps, on the variants it holds (Mosaic #7620). preview, delete_uncarried and remove_contradicted
+        only apply to 'replace'. The completed job's status (get_job_status) carries genotype_report: exact counts, and
+        lists that stop at 100 entries each (`truncated` says when). remove_contradicted deletes only the records whose
+        own sample's call changed (`sample_changed`) and no diagnosis uses; a record listed because another sample's call
+        on the variant changed is reported, and kept. A kept variant's reasons name only what you may see: one kept only
+        by records a policy hides from you has the reason hidden_data.
+        """
         data = { }
 
         if upload_type:
@@ -2617,6 +2627,14 @@ class Project(object):
               data['disable_successful_notification'] = 'true'
             else:
               data['disable_successful_notification'] = 'false'
+        if genotype_mode:
+            data['genotype_mode'] = genotype_mode
+        if preview:
+            data['preview'] = 'true'
+        if delete_uncarried:
+            data['delete_uncarried'] = 'true'
+        if remove_contradicted:
+            data['remove_contradicted'] = 'true'
 
         return self._mosaic.post(f'{self._path}/variants/upload', file_path=file_path, data=data, sample_map=sample_map)
 

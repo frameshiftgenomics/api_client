@@ -1,14 +1,25 @@
+import json
 import os
 import sys
+import time
 from pprint import pprint
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 from _bootstrap import base_parser, init, fail
 
+# The genotype modes Mosaic accepts: 'merge' adds the file's carriers to a variant's stored ones, 'replace' makes the
+# file authoritative for the genotypes of the samples it maps, on the variants it holds
+allowed_genotype_modes = ['merge', 'replace']
+
 def main():
 
   # Parse the command line
   args = parse_command_line()
+  if args.genotype_mode and args.genotype_mode not in allowed_genotype_modes:
+    fail('--genotype_mode must be one of: ' + ', '.join(allowed_genotype_modes))
+  replacing = args.genotype_mode == 'replace'
+  if not replacing and (args.preview or args.delete_uncarried or args.remove_contradicted):
+    fail('--preview, --delete_uncarried and --remove_contradicted can only be used with --genotype_mode replace')
 
   api_mosaic = init(args)
 
@@ -33,9 +44,32 @@ def main():
 
   # Upload the variants
   try:
-    data = project.post_variant_file(args.vcf, upload_type = args.method, disable_successful_notification = notifications, sample_map=sample_map)
+    data = project.post_variant_file(args.vcf, upload_type = args.method, disable_successful_notification = notifications, sample_map=sample_map,
+                                     genotype_mode = args.genotype_mode, preview = args.preview, delete_uncarried = args.delete_uncarried,
+                                     remove_contradicted = args.remove_contradicted)
   except Exception as e:
     fail('Failed to upload variants. Error: ' + str(e))
+
+  # A replace upload reports what it did (or, for a preview, would do) in the job's result, so wait for the job and
+  # print its genotype report as JSON
+  if replacing:
+    print(json.dumps(wait_for_genotype_report(api_mosaic, data['redis_job_id'], args.poll_interval), indent = 2))
+
+# Poll the job until it completes, returning its genotype report, or fail if the job fails
+def wait_for_genotype_report(api_mosaic, job_id, poll_interval):
+  while True:
+    try:
+      job = api_mosaic.get_job_status(job_id)
+    except Exception as e:
+      fail('Failed to get the status of job ' + str(job_id) + '. Error: ' + str(e))
+    status = job.get('status')
+    if status == 'completed':
+      if 'genotype_report' not in job:
+        fail('Job ' + str(job_id) + ' completed without a genotype report')
+      return job['genotype_report']
+    if status == 'failed':
+      fail('Job ' + str(job_id) + ' failed')
+    time.sleep(poll_interval)
 
 # Input options
 def parse_command_line():
@@ -54,6 +88,13 @@ def parse_command_line():
 
   # If there is no vcf file attached to the project, we need a file connecting the sample ids to the vcf sample names
   optional_arguments.add_argument('--sample_map', '-s', required = False, metavar = 'string', help = 'The sample map file which is required if there are no vcf files attached to the project')
+
+  # Replacing genotypes rather than merging them
+  optional_arguments.add_argument('--genotype_mode', '-g', required = False, metavar = 'string', help = 'How the genotypes meet those already in the project: "merge" (the default) or "replace". With "replace" the script waits for the job and prints its genotype report as JSON')
+  optional_arguments.add_argument('--preview', '-pv', required = False, action = 'store_true', help = 'With --genotype_mode replace: change nothing, and report what the upload would do')
+  optional_arguments.add_argument('--delete_uncarried', '-du', required = False, action = 'store_true', help = 'With --genotype_mode replace: remove variants left with no carrier and nothing attached from the project')
+  optional_arguments.add_argument('--remove_contradicted', '-rc', required = False, action = 'store_true', help = 'With --genotype_mode replace: delete the contradicted inheritance and compound het records whose own sample\'s call changed and no diagnosis uses. Records contradicted only by another sample\'s change are reported, and kept')
+  optional_arguments.add_argument('--poll_interval', '-pi', required = False, type = int, default = 10, metavar = 'integer', help = 'Seconds between checks on a replace upload\'s job (default 10)')
 
   return parser.parse_args()
 
