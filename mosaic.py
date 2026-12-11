@@ -270,17 +270,28 @@ class Mosaic(object):
         return self._http_request(self._session.get, resource, params=params, raw=raw)
 
 
-    def post_legacy(self, resource, *, data=None):
-        """
-        POST through the legacy /apiv1 prefix, which also exposes Mosaic's internal routes (sign-up,
-        access tokens, comment replies) to token authentication. /apiv1 is deprecated, so only
-        use this for routes /api/v1 does not offer.
-        """
+    def _legacy_host(self):
         legacy_host = self._api_host.replace('/api/v1', '/apiv1')
         if legacy_host == self._api_host:
             raise Exception(f'Cannot derive the /apiv1 host from {self._api_host}')
 
-        return self._http_request(self._session.post, resource, data=data, api_host=legacy_host)
+        return legacy_host
+
+
+    def get_legacy(self, resource, *, params=None):
+        """
+        GET through the legacy /apiv1 prefix; see post_legacy.
+        """
+        return self._http_request(self._session.get, resource, params=params, api_host=self._legacy_host())
+
+
+    def post_legacy(self, resource, *, data=None, file_path=None):
+        """
+        POST through the legacy /apiv1 prefix, which also exposes Mosaic's internal routes (sign-up,
+        access tokens, comment replies, SimPheny runs) to token authentication. /apiv1 is deprecated,
+        so only use this for routes /api/v1 does not offer.
+        """
+        return self._http_request(self._session.post, resource, data=data, file_upload=file_path, api_host=self._legacy_host())
 
 
     def post(self, resource, *, params=None, data=None, file_path=None, sample_map=None):
@@ -758,6 +769,47 @@ class Mosaic(object):
             data['endpoint_url'] = endpoint_url
 
         return self.post(f's3-buckets/{bucket_name}/credentials', data=data)
+
+
+    """
+    GLOBAL SIMPHENY
+    """
+
+    def get_simpheny_run(self, run_id):
+        """
+        One run, with its load report once it is complete (or the error, if it failed). Super admin
+        only; an internal route, so it goes through /apiv1.
+        """
+        return self.get_legacy(f'simpheny/runs/{run_id}')
+
+
+    def get_simpheny_runs(self):
+        """
+        Every run, newest first, without reports. Super admin only.
+        """
+        return self.get_legacy(f'simpheny/runs')
+
+
+    def post_simpheny_run(self, file_path, run_date, reference_set, *, simpheny_version=None, notes=None, covered_query_ids=None):
+        """
+        Uploads a SimPheny run: a comma-separated file with the header Patient, Dx_Match,
+        Jaccard_Score, Gene_Hit, Exomiser_Rank, pheno_p, gene_p, log(pheno_p), log(gene_p),
+        ebm_combined_p, SimPheny_Score. run_date is YYYY-MM-DD; covered_query_ids is a list of the
+        UDN ids the run covered (without it, only patients in the file count as covered). The load
+        is queued: the response carries run_id, and get_simpheny_run reports the outcome. Super
+        admin only.
+        """
+        data = { 'run_date': run_date,
+                 'reference_set': reference_set }
+
+        if simpheny_version:
+            data['simpheny_version'] = simpheny_version
+        if notes:
+            data['notes'] = notes
+        if covered_query_ids:
+            data['covered_query_ids'] = '\n'.join(covered_query_ids)
+
+        return self.post_legacy(f'simpheny/runs', data=data, file_path=file_path)
 
 
     """
