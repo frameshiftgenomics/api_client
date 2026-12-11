@@ -22,7 +22,7 @@ def main():
 
   # Check the run date is a real date before uploading anything
   try:
-    datetime.date.fromisoformat(args.run_date)
+    datetime.datetime.strptime(args.run_date, '%Y-%m-%d')
   except ValueError:
     fail(f'--run_date must be YYYY-MM-DD, not {args.run_date}')
 
