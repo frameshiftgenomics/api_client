@@ -923,6 +923,63 @@ class Mosaic(object):
 
 
     """
+    GLOBAL TELEMETRY
+    """
+
+    def get_telemetry_request_samples(self, *, endpoint=None, surface=None, reason=None):
+        """
+        The individual requests kept because they were slow or returned a 5xx, newest first, each with
+        its path, status, duration and query (credential values scrubbed). `endpoint` is the route
+        template without the mount prefix ('/projects/:project_id/variants'), `surface` 'internal',
+        'external' or 'cli', `reason` 'slow' or 'server_error'. Super admin only.
+        """
+        params = { }
+        if endpoint:
+            params['endpoint'] = endpoint
+        if surface:
+            params['surface'] = surface
+        if reason:
+            params['reason'] = reason
+
+        yield from self.get_paged_route_iter(f'telemetry/requests/samples', params=params)
+
+
+    def get_telemetry_slow_queries(self, *, start_date=None, end_date=None, sort=None):
+        """
+        Database statements past the slow threshold, one row per statement shape: occurrence count, max
+        and mean duration, first and last seen, whether one ever failed (a timeout among them) and a
+        representative statement. `start_date`/`end_date` (ISO 8601) bound the last time a shape was
+        seen; `sort` is 'max' (the default), 'mean', 'count' or 'last_seen', descending. Super admin
+        only.
+        """
+        params = { }
+        if start_date:
+            params['start_date'] = start_date
+        if end_date:
+            params['end_date'] = end_date
+        if sort:
+            params['sort'] = sort
+
+        yield from self.get_paged_route_iter(f'telemetry/slow-queries', params=params)
+
+
+    def get_telemetry_slow_query_explains(self, fingerprint):
+        """
+        The plans already kept for one statement shape, newest first. Reading them runs nothing. Super
+        admin only.
+        """
+        yield from self.get_paged_route_iter(f'telemetry/slow-queries/{fingerprint}/explains')
+
+
+    def get_telemetry_slow_query_occurrences(self, fingerprint):
+        """
+        The stored occurrences of one statement shape, newest first: the statement with its bindings,
+        duration, whether it failed, and the route and user that issued it. Super admin only.
+        """
+        yield from self.get_paged_route_iter(f'telemetry/slow-queries/{fingerprint}')
+
+
+    """
     GLOBAL USERS
     """
 
