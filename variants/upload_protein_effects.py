@@ -25,7 +25,7 @@ def main():
     fail('Failed to open project ' + str(args.project_id) + '. Error was: ' + str(e))
 
   try:
-    data = project.post_protein_effects_file(args.tsv, disable_successful_notification = args.disable_successful_notification)
+    data = project.post_protein_effects_file(args.tsv, clinvar_version = args.clinvar_version, disable_successful_notification = args.disable_successful_notification, use_new_vep_version = args.use_new_vep_version)
   except Exception as e:
     if 'HTTP 404' in str(e):
       warning('The protein effects were not uploaded: this version of Mosaic does not support them')
@@ -39,6 +39,8 @@ def parse_command_line():
 
   groups.project.add_argument('--project_id', '-p', required = True, metavar = 'integer', help = 'The id of a GRCh38 Mosaic project')
   groups.required.add_argument('--tsv', '-t', required = True, metavar = 'string', help = 'The protein effects tsv file to upload')
+  groups.optional.add_argument('--clinvar_version', '-v', required = False, metavar = 'string', help = "The ClinVar release (YYYYMMDD), only if the tsv holds all of that release's own coding pathogenic and likely pathogenic variants. Mosaic then says when a variant has no match in it")
+  groups.optional.add_argument('--use_new_vep_version', '-w', required = False, action = 'store_true', help = 'Accept a tsv from a newer VEP version than Mosaic uses. All protein effects from the older version stop being compared, in every project, until they are uploaded again')
   groups.optional.add_argument('--disable_successful_notification', '-n', required = False, action = 'store_true', help = 'Only send a notification if the upload fails')
 
   return parser.parse_args()

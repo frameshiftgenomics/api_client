@@ -2518,13 +2518,17 @@ class Project(object):
         return self._mosaic.post(f'{self._path}/variants/annotations/{annotation_id}/versions', data=data)
 
 
-    def post_protein_effects_file(self, file_path, *, disable_successful_notification=None):
+    def post_protein_effects_file(self, file_path, *, clinvar_version=None, disable_successful_notification=None, use_new_vep_version=None):
         # Not annotations: the MANE protein effects of variants (Mosaic #7263), which Mosaic keeps in a table of
         # their own. Super admins only, GRCh38 projects only
         data = { }
 
+        if clinvar_version:
+            data['clinvar_version'] = clinvar_version
         if disable_successful_notification:
             data['disable_successful_notification'] = 'true'
+        if use_new_vep_version:
+            data['use_new_vep_version'] = 'true'
 
         return self._mosaic.post(f'{self._path}/variants/protein-effects/upload', file_path=file_path, data=data)
 
