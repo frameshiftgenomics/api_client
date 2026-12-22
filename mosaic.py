@@ -2518,6 +2518,17 @@ class Project(object):
         return self._mosaic.post(f'{self._path}/variants/annotations/{annotation_id}/versions', data=data)
 
 
+    def post_protein_effects_file(self, file_path, *, disable_successful_notification=None):
+        # Not annotations: the MANE protein effects of variants (Mosaic #7263), which Mosaic keeps in a table of
+        # their own. Super admins only, GRCh38 projects only
+        data = { }
+
+        if disable_successful_notification:
+            data['disable_successful_notification'] = 'true'
+
+        return self._mosaic.post(f'{self._path}/variants/protein-effects/upload', file_path=file_path, data=data)
+
+
     def put_variant_annotation(self, annotation_id, *, name=None, value_type=None, privacy_level=None, display_type=None, severity=None, category=None, value_truncate_type=None, value_max_length=None, latest_version_id=None, predefined_values=None, only_suggest_predefined_values=None):
         data = { }
 
