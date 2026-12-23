@@ -2708,6 +2708,21 @@ class Project(object):
         return self._mosaic.get(f'{self._path}/variants/sets')
 
 
+    def get_variant_sync_status(self, *, reference=None):
+        """
+        Whether a collection's variants have caught up with its projects (Mosaic #7834). status is up_to_date,
+        catching_up, stalled (it kept failing, and waits for a super admin) or paused. pending_deltas is how many changes
+        are waiting, each covering up to 10,000 variants. Also returned: last_synced_at, last_error, last_error_at,
+        stalled_at, paused_until and paused_by. last_error, paused_until and paused_by are None unless the token is a
+        super admin's. reference counts only the changes waiting on that reference.
+        """
+        params = { }
+        if reference:
+            params['reference'] = reference
+
+        return self._mosaic.get(f'{self._path}/variants/sync-status', params=params)
+
+
     def get_variant(self, variant_id, *, include_annotation_data=None, include_genotype_data=None):
         params = { }
         if include_annotation_data:
@@ -2761,6 +2776,36 @@ class Project(object):
             data['remove_contradicted'] = 'true'
 
         return self._mosaic.post(f'{self._path}/variants/upload', file_path=file_path, data=data, sample_map=sample_map)
+
+
+    def post_variant_sync_pause(self, *, hours=None):
+        """
+        Super admins only. Pause a collection's variant sync for a whole number of hours, 1 to 168 (Mosaic's default is
+        24). Changes keep queuing, and are applied when the pause ends by itself or the sync is resumed. Pausing again
+        can extend the pause but never shortens it. Returns the sync status (get_variant_sync_status).
+        """
+        data = { }
+        if hours is not None:
+            data['hours'] = hours
+
+        return self._mosaic.post(f'{self._path}/variants/sync/pause', data=data)
+
+
+    def post_variant_sync_rebuild(self):
+        """
+        Super admins only. Rebuild a collection's variants from its projects, as a repair: replaces the changes waiting
+        and clears a stall. Returns the sync status (get_variant_sync_status). During a pause the rebuild waits for it to
+        end, and the response also has a message saying so.
+        """
+        return self._mosaic.post(f'{self._path}/variants/sync/rebuild')
+
+
+    def post_variant_sync_resume(self):
+        """
+        Super admins only. End a pause, a stall or both, whoever paused it. An error if the sync is neither paused nor
+        stalled. Returns the sync status (get_variant_sync_status).
+        """
+        return self._mosaic.post(f'{self._path}/variants/sync/resume')
 
 
     def post_variants_by_positions(self, positions, *, include_annotation_data=None, include_genotype_data=None, annotation_version_ids=None):
