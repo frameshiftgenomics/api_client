@@ -21,12 +21,13 @@ def main():
     fail('failed to open project. Error was: ' + str(e))
 
   # Put predefined values into an array
-  predefined_values = []
-  if args.predefined_values:
-    predefined_values = args.predefined_values.split(',')
-  only_suggest_predefined_values = 'true' if args.only_suggest_predefined_values else 'false'
+  predefined_values = args.predefined_values.split(',') if args.predefined_values else None
 
-  # Import tha annotation
+  # Only send this when it is asked for. Mosaic refuses a change to an organization's annotation, and
+  # sending 'false' would be one where the setting is on, even when only the latest version is being set
+  only_suggest_predefined_values = 'true' if args.only_suggest_predefined_values else None
+
+  # Update the annotation
   try:
     project.put_variant_annotation(args.annotation_id, \
                                    name = args.name, \
@@ -56,17 +57,18 @@ def parse_command_line():
   # The annotation id to update
   required_arguments.add_argument('--annotation_id', '-i', required = True, metavar = 'integer', help = 'The Mosaic annotation id to import')
 
-  # Optional values to update
-  optional_arguments.add_argument('--category', '-g', required = False, metavar = 'string', help = 'The category of the annotation')
-  optional_arguments.add_argument('--display_type', '-d', required = False, metavar = 'string', help = 'The display type of the annotation')
-  optional_arguments.add_argument('--name', '-n', required = False, metavar = 'string', help = 'The name of the annotation')
-  optional_arguments.add_argument('--predefined_values', '-pv', required = False, metavar = 'string', help = 'A comma separated list of predefined values')
-  optional_arguments.add_argument('--only_suggest_predefined_values', '-opv', required = False, action = 'store_true', help = 'Only suggest predefined values in the dropdown')
-  optional_arguments.add_argument('--privacy_level', '-l', required = False, metavar = 'string', help = 'The privacy level of the annotation')
-  optional_arguments.add_argument('--severity', '-s', required = False, metavar = 'string', help = 'The severity of the annotation')
-  optional_arguments.add_argument('--type', '-t', required = False, metavar = 'string', help = 'The type of the annotation')
-  optional_arguments.add_argument('--value_truncate_type', '-v', required = False, metavar = 'string', help = 'The method of truncating the annotation values')
-  optional_arguments.add_argument('--value_max_length', '-m', required = False, metavar = 'string', help = 'The max length of the of the annotation values')
+  # Optional values to update. These are the annotation's shared definition, so they only work on annotations
+  # that no organization owns. An organization's annotations are edited on its Annotations page in Mosaic
+  optional_arguments.add_argument('--category', '-g', required = False, metavar = 'string', help = 'The category of the annotation. Not for an organization\'s annotation')
+  optional_arguments.add_argument('--display_type', '-d', required = False, metavar = 'string', help = 'The display type of the annotation. Not for an organization\'s annotation')
+  optional_arguments.add_argument('--name', '-n', required = False, metavar = 'string', help = 'The name of the annotation. Not for an organization\'s annotation')
+  optional_arguments.add_argument('--predefined_values', '-pv', required = False, metavar = 'string', help = 'A comma separated list of predefined values. Not for an organization\'s annotation')
+  optional_arguments.add_argument('--only_suggest_predefined_values', '-opv', required = False, action = 'store_true', help = 'Only suggest predefined values in the dropdown. Not for an organization\'s annotation')
+  optional_arguments.add_argument('--privacy_level', '-l', required = False, metavar = 'string', help = 'The privacy level of the annotation. Not for an organization\'s annotation')
+  optional_arguments.add_argument('--severity', '-s', required = False, metavar = 'string', help = 'The severity of the annotation. Not for an organization\'s annotation')
+  optional_arguments.add_argument('--type', '-t', required = False, metavar = 'string', help = 'The type of the annotation. Not for an organization\'s annotation')
+  optional_arguments.add_argument('--value_truncate_type', '-v', required = False, metavar = 'string', help = 'The method of truncating the annotation values. Not for an organization\'s annotation')
+  optional_arguments.add_argument('--value_max_length', '-m', required = False, metavar = 'string', help = 'The max length of the of the annotation values. Not for an organization\'s annotation')
 
   # Set the latest version
   parser.add_argument('--latest_version_id', '-e', required = False, metavar = 'integer', help = 'The annotation version id to set as the latest version')
