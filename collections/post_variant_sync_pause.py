@@ -4,10 +4,15 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 from _bootstrap import base_parser, init, fail
 
+# The longest pause Mosaic allows: 7 days
+max_hours = 168
+
 def main():
 
   # Parse the command line
   args = parse_command_line()
+  if args.hours is not None and not 1 <= args.hours <= max_hours:
+    fail(f'--hours must be from 1 to {max_hours}')
 
   api_mosaic = init(args)
 
