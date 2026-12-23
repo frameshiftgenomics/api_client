@@ -2791,6 +2791,15 @@ class Project(object):
         return self._mosaic.post(f'{self._path}/variants/sync/pause', data=data)
 
 
+    def post_variant_sync_rebuild(self):
+        """
+        Super admins only. Rebuild a collection's variants from its projects, as a repair: replaces the changes waiting
+        and clears a stall. Returns the sync status (get_variant_sync_status). During a pause the rebuild waits for it to
+        end, and the response also has a message saying so.
+        """
+        return self._mosaic.post(f'{self._path}/variants/sync/rebuild')
+
+
     def post_variant_sync_resume(self):
         """
         Super admins only. End a pause, a stall or both, whoever paused it. An error if the sync is neither paused nor
