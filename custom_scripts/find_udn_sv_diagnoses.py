@@ -25,7 +25,10 @@ from _bootstrap import base_parser, init, fail
 #   2. otherGeneticFindings: SVs, CNVs, UPDs and others that are not attached to a gene, and have no
 #      link to a diagnosis. These are reported as possibly implicated in a diagnosis, with the
 #      evidence for the link, e.g. the participant has a diagnosis with no gene, or the finding
-#      description mentions the diagnosis gene.
+#      description mentions the diagnosis gene. Findings that are not structural variants (ploidy,
+#      aneuploidy, UPD, repeats and methylation) are left out.
+#
+# To build a benchmarking cohort of all the solved cases, see build_udn_benchmark_cohort.py
 #
 # The Gateway responses can be downloaded, or read from the output directory of a previous run of
 # this script or of summarise_udn_gateway.py (--use_cache)
@@ -46,7 +49,19 @@ structural_types = ['sv', 'cnv', 'upd']
 other_types = ['repeat expansion', 'mitochondrial']
 
 # Text in a variant description indicating a structural variant
-structural_text = re.compile(r'\bexons?\b[^.;]{0,30}\b(del|dup)|\b(del|dup)\w*\b[^.;]{0,30}\bexons?\b|\d+(\.\d+)?\s*[km]b\b|\bcnv\b|copy.number|\binversion\b|\btranslocation\b|\bwhole.gene\b|\bentire.gene\b|\bmicro(deletion|duplication)\b|\b(gene|partial|multi.?exon|large|genomic)\s+(deletion|duplication)\b|\bt\(\d|\binv\(\d|\bdel\(\d|\bdup\(\d', re.IGNORECASE)
+structural_text = re.compile(r'\bexons?(?![a-z])[^.;]{0,30}(?<![a-z])(del|dup)|\b(del|dup)\w*\b[^.;]{0,30}\bexons?(?![a-z])|\d+(\.\d+)?\s*[km]b\b|\bcnv\b|copy.number|\binversion\b|\btranslocation\b|\bwhole.gene\b|\bentire.gene\b|\bmicro(deletion|duplication)\b|\b(gene|partial|multi.?exon|large|genomic)\s+(deletion|duplication)\b|\bt\(\d|\binv\(\d|\bdel\(\d|\bdup\(\d|\bLINE-?1?\s+(L1\s+)?insertion\b|\bSVA\b|\bAlu\w*\s+insertion\b|retrotransposon|\bmobile element\b', re.IGNORECASE)
+
+# Other genetic findings that are not structural variants: changes of whole chromosomes or ploidy,
+# UPDs, repeats and methylation. A finding with coordinates is only checked for the last three
+aneuploidy_text = re.compile(r'\b(tri|tetra|mono)somy\b|ploid|\b(45|47|48|49),\s*X', re.IGNORECASE)
+not_structural_text = re.compile(r'\bupd\b|disomy|methylation|\brepeats?\b', re.IGNORECASE)
+
+# A variant in a gene cannot be larger than this, so larger genomic sizes are typing errors in the
+# positions (the largest human gene is 2.5 Mb)
+max_gene_variant_size = 5000000
+
+# Text describing a repeat expansion, which is neither a structural nor a short variant
+repeat_text = re.compile(r'\brepeat\s+(expansion|contraction)\b|\bD4Z4\b', re.IGNORECASE)
 
 # Text in a diagnosis name indicating a structural cause
 structural_diagnosis_text = re.compile(r'\b(deletion|duplication|microdeletion|microduplication|trisomy|monosomy|triploid|aneuploid|disomy|upd|translocation|inversion|ring chromosome|cnv)\b|\b\d{1,2}[pq]\d', re.IGNORECASE)
@@ -206,19 +221,29 @@ def classify_variant(variant, min_sv_size):
   evidence = []
   variant_type = str(name(variant.get('variantType')) or '').strip()
   size = get_variant_size(variant)
+  coding_change = str(variant.get('codingChange') or '').strip()
+
+  # A precise, small HGVS change is a short variant whatever its type says (e.g. c.1030G>A entered
+  # with the type SV), unless the genomic positions give a believable structural size
+  exact_size = get_exact_hgvs_size(coding_change)
+  if exact_size is not None and exact_size < min_sv_size and (size is None or size < min_sv_size):
+    return 'short', size, ['HGVS ' + coding_change + (', although the variantType is ' + variant_type if variant_type.lower() in structural_types else '')]
 
   # Variant types that are explicitly structural, or neither structural nor short
   if variant_type.lower() in structural_types:
     return 'structural', size, ['variantType ' + variant_type]
   if variant_type.lower() in other_types:
     return 'other', size, ['variantType ' + variant_type]
+  if any(repeat_text.search(str(variant.get(field) or '')) for field in ['codingChange', 'proteinChange', 'referenceSequence', 'variantTypeSpecify']):
+    return 'other', size, ['described as a repeat expansion']
 
   # Check the size, breakpoints and descriptions
-  coding_change = str(variant.get('codingChange') or '').strip()
   if size is not None and size >= min_sv_size:
     evidence.append('size ' + str(size) + 'bp')
   if hgvs_uncertain.search(coding_change) and re.search(r'(del|dup|inv)', coding_change, re.IGNORECASE):
     evidence.append('uncertain breakpoints ' + coding_change)
+  if re.fullmatch(r'(large\s+)?(deletion|duplication|inversion)', coding_change, re.IGNORECASE):
+    evidence.append('codingChange "' + coding_change + '"')
   for field in ['codingChange', 'proteinChange', 'referenceSequence', 'variantTypeSpecify', 'functionalConsequence']:
     match = structural_text.search(str(variant.get(field) or ''))
     if match:
@@ -232,39 +257,84 @@ def classify_variant(variant, min_sv_size):
 
   return 'unknown', size, ['no variant description']
 
-# Estimate the size of a variant from its genomic positions, or failing that, its HGVS
+# Classify an other genetic finding as structural, short or other (ploidy, aneuploidy, UPD, repeats
+# and methylation), returning the classification and the estimated size (if known)
+def classify_finding(finding, min_sv_size):
+  text = ' '.join(str(finding.get(field) or '') for field in ['variantDescription', 'variantTypeSpecify', 'referenceSequence', 'codingChange'])
+  size = get_genomic_size(finding)
+  if str(name(finding.get('variantType')) or '').lower() == 'upd' or not_structural_text.search(text):
+    return 'other', size
+  if size is None and aneuploidy_text.search(text):
+    return 'other', size
+  exact_size = get_exact_hgvs_size(str(finding.get('codingChange') or '').strip())
+  if exact_size is not None and exact_size < min_sv_size and (size is None or size < min_sv_size):
+    return 'short', exact_size
+
+  return 'structural', size
+
+# Estimate the size of a variant in a gene from its genomic positions, or failing that, its HGVS
 def get_variant_size(variant):
-  try:
-    start = int(str(variant.get('genomicPositionStart')).replace(',', ''))
-    stop = int(str(variant.get('genomicPositionStop')).replace(',', ''))
-    if stop >= start:
-      return stop - start + 1
-  except (TypeError, ValueError):
-    pass
+  size = get_genomic_size(variant)
+  if size is not None and size <= max_gene_variant_size:
+    return size
 
   return get_hgvs_size(str(variant.get('codingChange') or '').strip())
 
+# The size from the genomic positions, or None if they are missing or in the wrong order
+def get_genomic_size(variant):
+  try:
+    start = int(str(variant.get('genomicPositionStart')).replace(',', ''))
+    stop = int(str(variant.get('genomicPositionStop')).replace(',', ''))
+  except (TypeError, ValueError):
+    return None
+
+  return stop - start + 1 if stop >= start else None
+
+# The size of a change whose HGVS gives it exactly: a substitution, a change at a single position, or
+# a range with no intronic offsets. Otherwise None
+def get_exact_hgvs_size(coding_change):
+  if re.match(r'^[cgnm]\.[-*]?\d+([+-]\d+)?\s*[ACGT]+\s*>\s*[ACGT]+', coding_change, re.IGNORECASE):
+    return 1
+  match = hgvs_range.match(coding_change)
+  if not match or not match.group(5):
+    return None
+  _, start_offset, end, end_offset, change, sequence = match.groups()
+  if change.lower() == 'ins' and not sequence:
+    return None
+  if end and (start_offset or end_offset):
+    return None
+
+  return get_hgvs_size(coding_change)
+
 # Estimate the size of a variant from its HGVS description. Positions in the UTRs (- and *) cannot
-# be compared with coding positions, and the intronic offsets are only used when both ends are in
-# the same intron, so the size is a lower bound for changes spanning introns
+# be compared with coding positions, and introns within the range are not counted, so the size is a
+# lower bound for changes spanning introns
 def get_hgvs_size(coding_change):
   match = hgvs_range.match(coding_change)
   if not match:
     return None
   start, start_offset, end, end_offset, change, sequence = match.groups()
-  if change and change.lower() in ['ins', 'delins'] and sequence:
+  if change and change.lower() == 'ins' and sequence:
     return len(sequence)
   if not end:
     return 1 if change or '>' in coding_change else None
-  if start[0] in '-*' or end[0] in '-*':
-    if start[0] != end[0]:
-      return None
-    start, end = start[1:], end[1:]
-  size = int(end) - int(start) + 1
+  if start[0] == '-' and end[0] not in '-*':
+    # From the 5' UTR into the coding sequence. There is no position 0
+    size = int(end) - int(start)
+  else:
+    if start[0] in '-*' or end[0] in '-*':
+      if start[0] != end[0]:
+        return None
+      start, end = start[1:], end[1:]
+    size = abs(int(end) - int(start)) + 1
   if size == 1 and (start_offset or end_offset):
     size = int(end_offset or 0) - int(start_offset or 0) + 1
+  elif size > 1:
+    # Intronic bases outside the coding range, e.g. c.300-5000_301+4000del removes at least 9002bp
+    size += max(-int(start_offset or 0), 0) + max(int(end_offset or 0), 0)
 
-  return abs(size)
+  # A deletion / insertion is as large as the larger of the sequences removed and inserted
+  return max(abs(size), len(sequence)) if change and change.lower() == 'delins' else abs(size)
 
 # Describe a variant in a single string
 def describe_variant(variant):
@@ -352,9 +422,12 @@ def check_participant(udn_id, participant, min_sv_size):
 
   # Other genetic findings are never linked to a diagnosis, so look for evidence of a link
   for finding in findings:
+    kind, size = classify_finding(finding, min_sv_size)
+    if kind != 'structural':
+      continue
     for diagnosis, evidence, possible_compound in link_finding(finding, diagnoses, linked_genes, genes, min_sv_size):
       row = new_row(udn_id, diagnosis, 'possible' if evidence else 'unlinked', '; '.join(evidence) or 'participant has a diagnosis, no other evidence of a link')
-      add_sv(row, 'otherGeneticFindings', finding, None, ['otherGeneticFindings ' + str(name(finding.get('variantType')))])
+      add_sv(row, 'otherGeneticFindings', finding, size, ['otherGeneticFindings ' + str(name(finding.get('variantType')))])
       row['gene_status'] = name(finding.get('status'))
       if possible_compound:
         gene, short_variants = possible_compound
@@ -399,11 +472,12 @@ def link_finding(finding, diagnoses, linked_genes, genes, min_sv_size):
     if finding_status in implicated_statuses:
       evidence.append('finding status ' + finding_status)
 
-    # A diagnosis gene with a single heterozygous short variant, which the finding could pair with
+    # A diagnosis gene with a single heterozygous short variant, which the finding could pair with. The
+    # short variant can be entered as hemizygous, as a deletion removes the other copy
     for gene in diagnosis_genes:
       classified = [(variant, classify_variant(variant, min_sv_size)[0]) for variant in gene.get('variants') or []]
       short_variants = [variant for variant, kind in classified if kind == 'short']
-      if len(short_variants) == 1 and not any(kind == 'structural' for _, kind in classified) and str(name(short_variants[0].get('zygosity')) or '') in ['Heterozygous', '']:
+      if len(short_variants) == 1 and not any(kind == 'structural' for _, kind in classified) and str(name(short_variants[0].get('zygosity')) or '') in ['Heterozygous', 'Hemizygous', '']:
         if any(e.startswith('finding mentions') or e.startswith('gene ') for e in evidence):
           possible_compound = (gene, short_variants)
     links.append((diagnosis, evidence, possible_compound))
