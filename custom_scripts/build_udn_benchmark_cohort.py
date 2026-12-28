@@ -39,6 +39,18 @@ import find_udn_sv_diagnoses as udn_sv
 #
 # The family structure counts sequenced relatives only, using the project's proband.
 #
+# Other genetic findings are not linked to a diagnosis in the Gateway, so a person has to say whether
+# they explain it. --decisions gives those answers, in a tsv with a line for each finding and diagnosis:
+#
+#   udn_id, diagnosis_id, finding    the finding as described by find_udn_sv_diagnoses.py
+#   explains_diagnosis               yes: used without a review of the link. no: not linked to this
+#                                    diagnosis. unsure: the case is excluded. Anything else is ignored
+#   status_counted_as                the status to use for a diagnosis that has none in the Gateway
+#   correct_assembly,                optional: used instead of a wrong value in the Gateway
+#   correct_chromosome
+#
+# Anything else that needs checking, such as a missing position, still does.
+#
 #   python3 custom_scripts/build_udn_benchmark_cohort.py -c config.ini -d udn_cohort -o cohort.tsv
 #
 # With --output, the diagnostic variants are also written to <output>_variants.json, for the scripts that look for
@@ -98,10 +110,13 @@ def main():
     project_ids[project['name']].append(project['id'])
 
   # Find the solved cases, then get the genes and families for these cases only
-  cases = [case for case in (get_case(udn_id, participants[udn_id], args.min_sv_size) for udn_id in sorted(participants)) if case]
+  decisions = read_decisions(args.decisions) if args.decisions else {}
+  cases = [case for case in (get_case(udn_id, participants[udn_id], args.min_sv_size, decisions.get(udn_id, [])) for udn_id in sorted(participants)) if case]
   symbols = sorted({variant['gene'] for case in cases for variant in case['variants'] if variant['gene'] and variant['chromosome']})
   genes = get_mosaic_data(api_mosaic, args, genes_file, symbols, get_gene_chromosomes, 'gene locations')
   families = get_mosaic_data(api_mosaic, args, families_file, [str(project_id) for case in cases for project_id in project_ids.get(case['udn_id'], [])], get_family, 'families')
+
+  warn_unused_decisions(decisions)
 
   rows = []
   for case in cases:
@@ -113,6 +128,50 @@ def main():
   if args.output:
     write_variants(cases, rows, args.output)
   write_summary(rows, participants)
+
+##################
+# Decisions about the findings
+##################
+
+# The answers for each participant. Those that were not reviewed are left out
+def read_decisions(path):
+  decisions = collections.defaultdict(list)
+  with open(path, newline = '') as decisions_file:
+    reader = csv.DictReader(decisions_file, delimiter = '\t')
+    missing = [column for column in ['udn_id', 'diagnosis_id', 'finding', 'explains_diagnosis'] if column not in (reader.fieldnames or [])]
+    if missing:
+      fail('The decisions file has no column ' + ', '.join(missing))
+    for line in reader:
+      line = {column: ' '.join(str(value or '').split()) for column, value in line.items() if column}
+      if line['explains_diagnosis'] in ['yes', 'no', 'unsure']:
+        decisions[line['udn_id']].append({**line, 'used': False})
+
+  return decisions
+
+# The answers about a finding, by diagnosis
+def get_decisions(case, finding):
+  description = ' '.join(udn_sv.describe_variant(finding).split())
+  matches = {line['diagnosis_id']: line for line in case['decisions'] if line['finding'] == description}
+  for line in matches.values():
+    line['used'] = True
+
+  return matches
+
+# The finding with the values that were corrected by hand
+def correct_finding(finding, decided):
+  corrected = dict(finding)
+  for column, field in [('correct_assembly', 'assembly'), ('correct_chromosome', 'chromosome')]:
+    value = next((line[column] for line in decided if line.get(column)), None)
+    if value:
+      corrected[field] = value
+
+  return corrected
+
+# The Gateway can change after a decision is made, which must not go unnoticed
+def warn_unused_decisions(decisions):
+  unused = [line for lines in decisions.values() for line in lines if not line['used']]
+  for line in unused:
+    print('WARNING: decision not used, as the finding or solved diagnosis was not found: ', line['udn_id'], ', diagnosis ', line['diagnosis_id'], ', ', line['finding'], sep = '', file = sys.stderr)
 
 ##################
 # Mosaic data
@@ -181,14 +240,14 @@ def get_family(api_mosaic, project_id):
 
 # Get the solved diagnoses of a participant with the variants that explain them, or None if there
 # are none
-def get_case(udn_id, participant, min_sv_size):
+def get_case(udn_id, participant, min_sv_size, decisions = ()):
   diagnoses = [diagnosis for diagnosis in (udn_sv.body(participant, 'diagnoses') or {}).get('diagnoses') or [] if is_solved(diagnosis)]
   if not diagnoses:
     return None
   body = udn_sv.body(participant, 'genesandvariants') or {}
   genes = body.get('singleGeneVariants') or []
   findings = body.get('otherGeneticFindings') or []
-  case = {'udn_id': udn_id, 'diagnoses': diagnoses, 'variants': [], 'reasons': [], 'misses': [], 'notes': []}
+  case = {'udn_id': udn_id, 'diagnoses': diagnoses, 'variants': [], 'reasons': [], 'misses': [], 'notes': [], 'decisions': decisions, 'confirmed': [], 'undecidable': [], 'has_status': False}
   if not udn_sv.body(participant, 'genesandvariants'):
     case['reasons'].append('the Gateway genes and variants could not be read')
 
@@ -246,7 +305,7 @@ def add_variant(case, variant, kind, size, gene, evidence, source = 'gene'):
     case['notes'].append((gene or 'finding') + ' ' + str(variant.get('codingChange')) + ' is a short variant with an SV / CNV type')
 
 # Other genetic findings are never linked to a diagnosis in the Gateway, so these always need a
-# review, unless the same variant is also entered in the diagnosis gene
+# review, unless the same variant is also entered in the diagnosis gene, or a decision was made
 def add_findings(case, findings, linked_genes, genes, min_sv_size):
   for finding in findings:
     status = status_of(finding)
@@ -254,6 +313,19 @@ def add_findings(case, findings, linked_genes, genes, min_sv_size):
       continue
     kind, size = udn_sv.classify_finding(finding, min_sv_size)
     links = [link for link in udn_sv.link_finding(finding, case['diagnoses'], linked_genes, genes, min_sv_size) if link[1]]
+    decided = get_decisions(case, finding)
+    if any(line['explains_diagnosis'] == 'unsure' for line in decided.values()):
+      case['undecidable'].append('unsure whether the finding explains the diagnosis: ' + udn_sv.describe_variant(finding))
+    answers = [(link, decided.get(str(link[0].get('id')))) for link in links]
+    confirmed = [line for _, line in answers if line and line['explains_diagnosis'] == 'yes']
+    if links and all(line and line['explains_diagnosis'] == 'no' for _, line in answers):
+      case['notes'].append('finding does not explain the diagnosis: ' + udn_sv.describe_variant(finding))
+      continue
+    links = [link for link, line in answers if not line or line['explains_diagnosis'] != 'no']
+    if confirmed:
+      finding = correct_finding(finding, confirmed)
+      case['confirmed'].append(finding)
+      case['has_status'] = case['has_status'] or any(line.get('status_counted_as', '').lower() in solved_statuses for line in confirmed)
     if not links:
       case['misses'].append('unlinked other genetic finding: ' + udn_sv.describe_variant(finding))
       continue
@@ -263,16 +335,31 @@ def add_findings(case, findings, linked_genes, genes, min_sv_size):
     text = str(finding.get('variantDescription') or '') + ' ' + str(finding.get('additionalDetails') or '')
     known = next((variant for variant in case['variants'] if variant['kind'] == kind == 'structural' and variant['gene'] and (overlaps(variant['variant'], finding) or re.search(r'\b' + re.escape(variant['gene']) + r'\b', text, re.IGNORECASE))), None)
     if known:
+      # The confirmed finding locates the variant in the gene, if that can't
+      if confirmed and not is_located(known['variant']) and is_located(finding):
+        label = known['gene'] + ' SV '
+        case['reasons'] = [reason for reason in case['reasons'] if not reason.startswith(label)]
+        chromosome = udn_sv.get_chromosome(finding).strip()
+        known.update({'variant': finding, 'size': size, 'chromosome': chromosome, 'actual_chromosome': chromosome})
       case['notes'].append(known['gene'] + ' SV is also an other genetic finding: ' + udn_sv.describe_variant(finding))
       continue
 
     # Give the finding the gene it could be a compound heterozygote with
     compound = next((link[2] for link in links if link[2]), None)
     add_variant(case, finding, kind, size, udn_sv.gene_symbol(compound[0]) if compound and kind == 'structural' else '', [], 'finding')
-    if kind == 'structural':
+    if kind == 'structural' and not confirmed:
       case['reasons'].append('SV is an other genetic finding, link to the diagnosis inferred (' + '; '.join(sorted({item for link in links for item in link[1]})) + ')')
       if not status:
         case['reasons'].append('the finding has no status')
+
+def is_located(variant):
+  return udn_sv.filled(variant.get('chromosome')) and udn_sv.filled(variant.get('genomicPositionStart'))
+
+# Whether a gene's variant is a finding that was confirmed. The assembly is not compared, as either can be wrong
+def is_confirmed(case, variant):
+  fields = ['genomicPositionStart', 'genomicPositionStop']
+
+  return any(is_located(finding) and is_located(variant) and all(str(finding.get(field)).strip() == str(variant.get(field)).strip() for field in fields) for finding in case['confirmed'])
 
 # Whether two variants overlap by position. The assembly has to match
 def overlaps(variant, finding):
@@ -307,7 +394,7 @@ def find_misses(case, genes, linked_genes, min_sv_size):
   # A structural variant in a causative gene that is not linked to any diagnosis
   for gene in genes:
     if not gene.get('diagnosis') and status_of(gene) in solved_statuses:
-      if any(udn_sv.classify_variant(variant, min_sv_size)[0] == 'structural' for variant in gene.get('variants') or []):
+      if any(udn_sv.classify_variant(variant, min_sv_size)[0] == 'structural' and not is_confirmed(case, variant) for variant in gene.get('variants') or []):
         misses.append('SV in ' + status_of(gene) + ' gene ' + udn_sv.gene_symbol(gene) + ', which is not linked to a diagnosis')
 
   # A single heterozygous variant in a recessive diagnosis. The Gateway has no mode of inheritance, so
@@ -419,7 +506,8 @@ def build_row(case, project_id, project_count, family):
   svs = [variant for variant in variants if variant['kind'] == 'structural']
   structure = get_family_structure(family)
   reasons = list(case['reasons']) + ['possible miss: ' + miss for miss in case['misses']]
-  if not any(status_of(diagnosis) for diagnosis in case['diagnoses']):
+  reasons += case['undecidable']
+  if not case['has_status'] and not any(status_of(diagnosis) for diagnosis in case['diagnoses']):
     reasons.append('the diagnosis has no status')
   if project_count > 1:
     reasons.append('the case has ' + str(project_count) + ' Mosaic projects')
@@ -437,7 +525,7 @@ def build_row(case, project_id, project_count, family):
     reasons.append(structure)
   if arm in ['other', 'none']:
     status = 'review' if case['misses'] else 'exclude'
-  elif repeats:
+  elif repeats or case['undecidable']:
     status = 'exclude'
   else:
     status = 'review' if reasons else 'include'
@@ -524,6 +612,8 @@ def parse_command_line():
   groups.optional.add_argument('--use_cache', '-u', required = False, action = 'store_true', help = 'Use the Gateway responses saved in the output directory by a previous run, without downloading')
   groups.optional.add_argument('--threads', '-t', required = False, type = int, default = 8, metavar = 'integer', help = 'The number of parallel requests. Default: 8')
   groups.optional.add_argument('--min_sv_size', '-m', required = False, type = int, default = 50, metavar = 'integer', help = 'The minimum size in bp for a variant to be called structural. Default: 50')
+
+  groups.optional.add_argument('--decisions', required = False, metavar = 'string', help = 'A tsv saying which other genetic findings explain a diagnosis. See the top of this script')
 
   groups.display.add_argument('--output', '-o', required = False, metavar = 'string', help = 'Write the cohort tsv to this file instead of stdout')
 
