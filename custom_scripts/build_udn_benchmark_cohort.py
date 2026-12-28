@@ -47,7 +47,7 @@ import find_udn_sv_diagnoses as udn_sv
 #                                    diagnosis. unsure: the case is excluded. Anything else is ignored
 #   status_counted_as                the status to use for a diagnosis that has none in the Gateway
 #   correct_assembly,                optional: used instead of a wrong value in the Gateway
-#   correct_chromosome
+#   correct_chromosome, correct_stop
 #
 # Anything else that needs checking, such as a missing position, still does.
 #
@@ -160,7 +160,7 @@ def get_decisions(case, finding):
 # The finding with the values that were corrected by hand
 def correct_finding(finding, decided):
   corrected = dict(finding)
-  for column, field in [('correct_assembly', 'assembly'), ('correct_chromosome', 'chromosome')]:
+  for column, field in [('correct_assembly', 'assembly'), ('correct_chromosome', 'chromosome'), ('correct_stop', 'genomicPositionStop')]:
     value = next((line[column] for line in decided if line.get(column)), None)
     if value:
       corrected[field] = value
