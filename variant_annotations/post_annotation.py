@@ -23,8 +23,8 @@ def main():
   allowed_types = ['float', 'string']
   if args.value_type not in allowed_types:
     fail('ERROR: the supplied value_type (' + str(args.value_type) + ') is invalid. Allowed values are: ' + ','.join(allowed_types))
-  if args.privacy_level != 'public' and args.privacy_level != 'private':
-    fail('ERROR: unknown privacy_level. Must be public or private')
+  if args.privacy_level not in ('public', 'semi-public', 'private'):
+    fail('ERROR: unknown privacy_level. Must be public, semi-public or private')
 
   # Set the version name
   version_name = args.version_name if args.version_name else None
@@ -100,7 +100,7 @@ def parse_command_line():
   required_arguments.add_argument('--name', '-n', required = True, metavar = 'string', help = 'The annotation name')
   required_arguments.add_argument('--category', '-t', required = True, metavar = 'string', help = 'The category to assign the annotation to')
   required_arguments.add_argument('--value_type', '-v', required = True, metavar = 'string', help = 'The annotation type: string or float')
-  required_arguments.add_argument('--privacy_level', '-y', required = True, metavar = 'string', help = 'The annotation privacy: public or private')
+  required_arguments.add_argument('--privacy_level', '-y', required = True, metavar = 'string', help = 'The annotation privacy: public, semi-public (shared like a public one, but each project has its own values) or private')
 
   # Annotations will not be created if an annotation of the given name already exists. This
   # flag will force the annotation to be created even if an annotation of the same name exists
